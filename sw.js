@@ -1,5 +1,5 @@
 // Bump V when you change files so installed copies refresh.
-const V = "pto-v1.0.4",
+const V = "pto-v1.0.5",
   A = ["./", "index.html", "manifest.json", "app-icons/app-icon-192.png", "app-icons/app-icon-512.png"];
 self.addEventListener("install", (e) => {
   e.waitUntil(

@@ -135,6 +135,27 @@
         outline: 2px solid var(--ac);
         outline-offset: 2px;
       }
+      .tabs {
+        display: flex;
+        gap: 6px;
+        margin-bottom: 12px;
+        background: var(--sf);
+        border: 1px solid var(--ln);
+        border-radius: 10px;
+        padding: 4px;
+      }
+      .tabs button {
+        flex: 1;
+        background: transparent;
+        color: var(--mut);
+        padding: 7px 10px;
+        border-radius: 7px;
+        font-size: 0.92rem;
+      }
+      .tabs button.active {
+        background: var(--ac);
+        color: var(--bg);
+      }
       .row {
         display: flex;
         gap: 10px;
@@ -256,6 +277,9 @@
         padding-left: 8px;
         padding-right: 8px;
       }
+      .hide {
+        display: none !important;
+      }
     </style>
   </head>
   <body>
@@ -263,10 +287,29 @@
       <h1>PTO Planner</h1>
       <p class="sub">Pick a date. See what you'll have.</p>
 
+      <div class="tabs" role="tablist">
+        <button id="m-hire" role="tab" aria-selected="true">From Hire Date</button>
+        <button id="m-bal" role="tab" aria-selected="false">From Current Balances</button>
+      </div>
+
       <div class="panel">
         <div class="row">
           <div><label for="target">Balances on</label><input id="target" type="date" data-k="target" /></div>
           <div style="flex: 0 0 auto"><button class="g" id="today">Today</button></div>
+        </div>
+
+        <div id="bal-box" class="hide" style="margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--ln)">
+          <div class="row">
+            <div><label for="asof">Starting balances as of</label><input id="asof" type="date" data-b="d" /></div>
+            <div style="flex: 0 0 auto"><button class="g" id="asof-today">Today</button></div>
+          </div>
+          <div class="row" style="margin-top: 10px">
+            <div><label for="b-flo">Floater</label><input id="b-flo" type="number" step="0.25" data-b="flo" placeholder="0" /></div>
+            <div><label for="b-hol">Holiday</label><input id="b-hol" type="number" step="0.25" data-b="hol" placeholder="0" /></div>
+            <div><label for="b-pers">Personal</label><input id="b-pers" type="number" step="0.25" data-b="pers" placeholder="0" /></div>
+            <div><label for="b-sick">Sick</label><input id="b-sick" type="number" step="0.25" data-b="sick" placeholder="0" /></div>
+            <div><label for="b-vac">Vacation</label><input id="b-vac" type="number" step="0.25" data-b="vac" placeholder="0" /></div>
+          </div>
         </div>
       </div>
 
@@ -315,14 +358,13 @@
           </p>
           <div class="row">
             <div><label>Paystub date</label><input type="date" data-c="d" /></div>
-
-            <div><label>Sick</label><input type="number" step="0.25" data-c="sick" /></div>
-            <div><label>Personal</label><input type="number" step="0.25" data-c="pers" /></div>
           </div>
           <div class="row" style="margin-top: 10px">
-            <div><label>Holiday</label><input type="number" step="0.25" data-c="hol" /></div>
-
             <div><label>Floater</label><input type="number" step="0.25" data-c="flo" /></div>
+            <div><label>Holiday</label><input type="number" step="0.25" data-c="hol" /></div>
+            <div><label>Personal</label><input type="number" step="0.25" data-c="pers" /></div>
+            <div><label>Sick</label><input type="number" step="0.25" data-c="sick" /></div>
+            <div><label>Vacation</label><input type="number" step="0.25" data-c="vac" /></div>
           </div>
           <div id="chk" style="margin-top: 10px"></div>
           <p style="margin: 12px 0 0">
@@ -368,8 +410,9 @@
         <summary>Rules used</summary>
         <ul class="notes">
           <li>
-            Everything is computed from your hire date, June 4, 2026, with 40 h of Personal at hire, plus the time you
-            enter. Pay periods are 14 days and accruals post on each period's last day.
+            Everything is computed from your hire date, June 4, 2026 (with 40 h of Personal at hire), or from your
+            entered starting balances on a chosen date. Pay periods are 14 days anchored to June 4, 2026, and accruals
+            post on each period's last day.
           </li>
           <li>Each pay period: +4 h Vacation and +4 h Sick (Vacation becomes 6 h from the 8th anniversary).</li>
           <li>
@@ -386,12 +429,11 @@
             each, expiring on the next occurrence.
           </li>
           <li>
-            Holiday: +8 h when New Year's Day, July 4, Veterans Day or Christmas lands on a Saturday. It expires one
-            year after it is earned.
+            Holiday: +8 h when New Year's Day, Juneteenth, July 4, Veterans Day, or Christmas lands on a Saturday (or
+            Sunday if enabled). It expires one year after it is earned.
           </li>
           <li>
-            Time is used oldest-expiring first. Assumptions to confirm with HR: the vacation cap date, the
-            8th-anniversary change, and the sick cap.
+            Time is used oldest-expiring first, and multi-day date ranges automatically skip fixed weekday holidays.
           </li>
         </ul>
       </details>
@@ -399,8 +441,8 @@
     <script>
       const START = "2026-06-04",
         UNLOCK = "2026-12-03",
+        CATS = ["flo", "hol", "pers", "sick", "vac"],
         NAMES = { vac: "Vacation", sick: "Sick", pers: "Personal", hol: "Holiday", flo: "Floater" };
-      const DEF = { target: "2026-12-31", plans: [], sunday: false, chk: {} };
       const P = (s) => {
         const [a, b, c] = s.split("-").map(Number);
         return Date.UTC(a, b - 1, c) / 864e5;
@@ -417,6 +459,18 @@
           year: "numeric",
           timeZone: "UTC",
         });
+      const todayS = () => {
+        const t = new Date();
+        return D(t.getFullYear(), t.getMonth() + 1, t.getDate());
+      };
+      const DEF = {
+        mode: "hire",
+        target: "2027-03-31",
+        bal: { d: todayS(), flo: "", hol: "", pers: "", sick: "", vac: "" },
+        plans: [],
+        sunday: false,
+        chk: {},
+      };
       const yearsAt = (d) => {
         const y = +d.slice(0, 4);
         return y - 2026 - (d < D(y, 6, 4) ? 1 : 0);
@@ -425,7 +479,20 @@
         const f = 1 + ((1 - dow(D(y, 11, 1)) + 7) % 7);
         return D(y, 11, f + 1);
       };
+      const fixedHolidays = (y) =>
+        new Set([
+          D(y, 1, 1),
+          D(y, 2, 12),
+          D(y, 6, 19),
+          D(y, 7, 4),
+          D(y, 11, 11),
+          election(y),
+          D(y, 12, 25),
+        ]);
       const r2 = (n) => Math.round(n * 100) / 100;
+      const esc = (s) =>
+        String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
       function grp(a) {
         const o = [];
         for (const l of a) {
@@ -450,21 +517,30 @@
           };
         });
       }
-      const esc = (s) =>
-        String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
       const days = (p) => {
         if (!p.d2 || p.d2 <= p.d) return [p.d];
-        const o = [];
+        const o = [],
+          holCache = {};
         for (let d = p.d; d <= p.d2; d = add(d, 1)) {
-          const w = dow(d);
-          if (w > 0 && w < 6) o.push(d);
+          const w = dow(d),
+            y = +d.slice(0, 4);
+          if (!holCache[y]) holCache[y] = fixedHolidays(y);
+          if (w > 0 && w < 6 && !holCache[y].has(d)) o.push(d);
         }
         return o;
       };
-      const todayS = () => {
-        const t = new Date();
-        return D(t.getFullYear(), t.getMonth() + 1, t.getDate());
+
+      const nextAnniv = (d) => {
+        const y = +d.slice(0, 4);
+        return d < D(y, 6, 4) ? D(y, 6, 4) : D(y + 1, 6, 4);
       };
+      const nextFloExp = (d) => {
+        const y = +d.slice(0, 4),
+          cands = [D(y, 2, 12), election(y), D(y + 1, 2, 12), election(y + 1)].filter((x) => x > d);
+        return cands[0];
+      };
+
       function chkRender() {
         const c = S.chk || {},
           el = $("chk");
@@ -472,11 +548,10 @@
           el.innerHTML = '<p class="empty">Enter a paystub date and the balances shown on it.</p>';
           return;
         }
-        const r = sim({ ...S, target: c.d });
+        const r = sim({ ...S, mode: "hire", target: c.d });
         el.innerHTML =
           "<ul>" +
-          ["sick", "pers", "hol", "flo"]
-            .filter((k) => c[k] !== undefined && c[k] !== "")
+          CATS.filter((k) => c[k] !== undefined && c[k] !== "")
             .map((k) => {
               const a = r.tot(k),
                 b = parseFloat(c[k]),
@@ -486,9 +561,11 @@
             .join("") +
           "</ul>";
       }
+
       let S;
       try {
         S = Object.assign({}, DEF, JSON.parse(localStorage.getItem("pto-v2") || "{}"));
+        S.bal = Object.assign({}, DEF.bal, S.bal || {});
       } catch (e) {
         S = Object.assign({}, DEF);
       }
@@ -499,7 +576,9 @@
       };
 
       function sim(S) {
-        const base = add(START, -1),
+        const isBal = S.mode === "bal",
+          anchor = isBal ? S.bal.d || todayS() : START,
+          base = isBal ? anchor : add(START, -1),
           end = S.target,
           L = { vac: [], sick: [], pers: [], hol: [], flo: [] },
           log = [],
@@ -507,8 +586,19 @@
         let pays = 0,
           vA = 0,
           sA = 0;
+
         const tot = (c) => L[c].reduce((a, l) => a + l.h, 0);
         const cr = (c, h, exp = "9999") => {
+          if (h > 0) {
+            const neg = L[c].find((x) => x.h < 0);
+            if (neg) {
+              const pay = Math.min(-neg.h, h);
+              neg.h += pay;
+              h -= pay;
+              if (neg.h === 0) L[c] = L[c].filter((x) => x !== neg);
+            }
+            if (h <= 0) return;
+          }
           const l = L[c].find((x) => x.exp === exp);
           l ? (l.h += h) : L[c].push({ h, exp });
         };
@@ -522,9 +612,24 @@
               return true;
             });
         };
+
         cr("vac", 0);
         cr("sick", 0);
-        cr("pers", 40, D(2027, 6, 4));
+        if (isBal) {
+          const b = S.bal || {};
+          const v0 = parseFloat(b.vac) || 0,
+            s0 = parseFloat(b.sick) || 0,
+            p0 = parseFloat(b.pers) || 0,
+            h0 = parseFloat(b.hol) || 0,
+            f0 = parseFloat(b.flo) || 0;
+          if (v0) cr("vac", v0);
+          if (s0) cr("sick", s0);
+          if (p0) cr("pers", p0, nextAnniv(anchor));
+          if (h0) cr("hol", h0, add(anchor, 365));
+          if (f0) cr("flo", f0, nextFloExp(anchor));
+        } else {
+          cr("pers", 40, D(2027, 6, 4));
+        }
 
         const ev = [],
           push = (d, o, k) => {
@@ -554,6 +659,7 @@
         }
         (S.plans || []).forEach((p) => days(p).forEach((d) => push(d, { t: "use", c: p.c, h: +p.h, n: p.n }, 2)));
         ev.sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : a.k - b.k));
+
         for (const e of ev) {
           expire(e.d);
           if (e.t === "pay") {
@@ -605,12 +711,19 @@
           }
         }
         expire(end);
-        return { L, tot, log, warn, pays, vA, sA };
+        return { L, tot, log, warn, pays, vA, sA, base };
       }
 
       const $ = (id) => document.getElementById(id);
       const hd = (h) => `${r2(h)}<small> h · ${r2(h / 8)} days</small>`;
       function render() {
+        const isBal = S.mode === "bal";
+        $("m-hire").classList.toggle("active", !isBal);
+        $("m-hire").setAttribute("aria-selected", String(!isBal));
+        $("m-bal").classList.toggle("active", isBal);
+        $("m-bal").setAttribute("aria-selected", String(isBal));
+        $("bal-box").classList.toggle("hide", !isBal);
+
         const r = sim(S),
           locked = S.target < UNLOCK;
         chkRender();
@@ -619,28 +732,31 @@
           .map((c) => {
             let t = "",
               w = false;
+            const v = r.tot(c);
             const ex = r.L[c].filter((l) => l.exp !== "9999" && l.h > 0).sort((a, b) => (a.exp < b.exp ? -1 : 1))[0];
             if (c === "vac" && locked) {
               t = `Accrued, but locked until ${fmt(UNLOCK)}`;
               w = true;
-            } else if (ex) {
-              t = `${r2(ex.h)} h expires ${fmt(ex.exp)}`;
+            } else if (ex && v > 0) {
+              t = `${r2(Math.min(v, ex.h))} h expires ${fmt(ex.exp)}`;
               w = true;
             } else if (c === "sick") t = "Carries over, 2,000 h cap";
             else if (c === "vac") t = "Carries over, 320 h cap each June 4";
-            const v = r.tot(c);
             return `<div class="card${w ? " w" : ""}"><div class="n">${NAMES[c]}</div><div class="v">${hd(v)}</div><div class="t${w ? " w" : ""}">${t || "&nbsp;"}</div></div>`;
           })
           .join("");
+
         const pl = (S.plans || []).map((p, i) => ({ ...p, i })).sort((a, b) => (a.d < b.d ? -1 : 1));
         $("plans").innerHTML = pl.length
           ? pl
-              .map(
-                (p) =>
-                  `<li class="i"><span>${fmt(p.d)}${p.d2 && p.d2 > p.d ? " – " + fmt(p.d2) : ""}</span><span style="flex:1;color:var(--ink)">${days(p).length > 1 ? days(p).length + " days × " + p.h + " h = " + r2(days(p).length * p.h) : p.h} h ${NAMES[p.c]}${p.d <= todayS() ? " · used" : ""}${p.n ? '<br><span style="color:var(--mut)">' + esc(p.n) + "</span>" : ""}${p.d > S.target ? ' <em style="color:var(--mut)">(after selected date)</em>' : ""}</span><button data-del="${p.i}" aria-label="Remove">Remove</button></li>`
-              )
+              .map((p) => {
+                const nd = days(p).length;
+                const ignored = isBal && (p.d2 || p.d) <= r.base;
+                return `<li class="i"><span>${fmt(p.d)}${p.d2 && p.d2 > p.d ? " – " + fmt(p.d2) : ""}</span><span style="flex:1;color:var(--ink)">${nd > 1 ? nd + " days × " + p.h + " h = " + r2(nd * p.h) : p.h} h ${NAMES[p.c]}${p.d <= todayS() ? " · used" : ""}${p.n ? '<br><span style="color:var(--mut)">' + esc(p.n) + "</span>" : ""}${ignored ? ' <em style="color:var(--mut)">(on/before starting balance date)</em>' : p.d > S.target ? ' <em style="color:var(--mut)">(after selected date)</em>' : ""}</span><button data-del="${p.i}" aria-label="Remove">Remove</button></li>`;
+              })
               .join("")
           : '<p class="empty">Nothing yet. Add time you have already taken, or days you plan to take.</p>';
+
         const lg = r.log.sort((a, b) => (a.d < b.d ? 1 : -1));
         const head = r.pays
           ? `<li class="i"><span>${r.pays} pay periods</span><span>+${r2(r.vA)} h Vacation, +${r2(r.sA)} h Sick</span></li>`
@@ -654,6 +770,39 @@
               )
               .join("") || '<p class="empty">Nothing changes between your starting balances and this date.</p>';
       }
+
+      $("m-hire").onclick = () => {
+        S.mode = "hire";
+        save();
+        render();
+      };
+      $("m-bal").onclick = () => {
+        S.mode = "bal";
+        if (!S.bal.d) {
+          S.bal.d = todayS();
+          document.querySelector("[data-b=d]").value = S.bal.d;
+        }
+        save();
+        render();
+      };
+      $("asof-today").onclick = () => {
+        const s = todayS();
+        S.bal.d = s;
+        document.querySelector("[data-b=d]").value = s;
+        save();
+        render();
+      };
+      document.querySelectorAll("[data-b]").forEach((el) => {
+        const k = el.dataset.b;
+        el.value = (S.bal || {})[k] ?? "";
+        el.addEventListener("input", () => {
+          S.bal = S.bal || {};
+          S.bal[k] = el.value;
+          save();
+          render();
+        });
+      });
+
       document.querySelectorAll("[data-k]").forEach((el) => {
         const k = el.dataset.k;
         if (el.type === "checkbox") el.checked = !!S[k];
@@ -667,7 +816,7 @@
       document.querySelectorAll("[data-c]").forEach((el) => {
         const k = el.dataset.c;
         el.value = (S.chk || {})[k] ?? "";
-        el.addEventListener("change", () => {
+        el.addEventListener("input", () => {
           S.chk = S.chk || {};
           S.chk[k] = el.value;
           save();
@@ -675,8 +824,7 @@
         });
       });
       $("today").onclick = () => {
-        const t = new Date(),
-          s = D(t.getFullYear(), t.getMonth() + 1, t.getDate());
+        const s = todayS();
         S.target = s;
         document.querySelector("[data-k=target]").value = s;
         save();
@@ -711,11 +859,12 @@
       };
       $("reset").onclick = () => {
         if (confirm("Reset balances, plans and settings?")) {
-          S = Object.assign({}, DEF, { plans: [] });
+          S = Object.assign({}, DEF, { bal: Object.assign({}, DEF.bal), plans: [] });
           save();
           location.reload();
         }
       };
+
       let G = {};
       try {
         G = JSON.parse(localStorage.getItem("pto-git") || "{}");
@@ -800,10 +949,13 @@
           S.plans = d.plans;
           S.sunday = !!d.sunday;
           S.chk = d.chk || {};
+          if (d.bal) S.bal = Object.assign({}, DEF.bal, d.bal);
+          if (d.mode) S.mode = d.mode;
           save();
           document.querySelector("[data-k=sunday]").checked = S.sunday;
-          ["d", "sick", "pers", "hol", "flo"].forEach((k) => {
+          ["d", ...CATS].forEach((k) => {
             document.querySelector(`[data-c=${k}]`).value = S.chk[k] ?? "";
+            document.querySelector(`[data-b=${k}]`).value = S.bal[k] ?? "";
           });
           con(`Pulled ${d.plans.length} entries (saved ${d.savedAt || "at an unknown time"}).`);
           render();
@@ -827,7 +979,11 @@
               message: "Update PTO data " + now,
               branch: gBr(),
               content: b64e(
-                JSON.stringify({ version: 1, savedAt: now, plans: S.plans, sunday: S.sunday, chk: S.chk }, null, 1)
+                JSON.stringify(
+                  { version: 2, savedAt: now, mode: S.mode, bal: S.bal, plans: S.plans, sunday: S.sunday, chk: S.chk },
+                  null,
+                  1
+                )
               ),
             };
           if (sha) body.sha = sha;
