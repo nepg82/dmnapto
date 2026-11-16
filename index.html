@@ -433,6 +433,10 @@
             Sunday if enabled). It expires one year after it is earned.
           </li>
           <li>
+            In Current Balances mode, Floater and Holiday expirations are inferred from the most recent qualifying
+            holidays earned before your starting date (assuming oldest hours were spent first).
+          </li>
+          <li>
             Time is used oldest-expiring first, and multi-day date ranges automatically skip fixed weekday holidays.
           </li>
         </ul>
@@ -535,11 +539,53 @@
         const y = +d.slice(0, 4);
         return d < D(y, 6, 4) ? D(y, 6, 4) : D(y + 1, 6, 4);
       };
-      const nextFloExp = (d) => {
-        const y = +d.slice(0, 4),
-          cands = [D(y, 2, 12), election(y), D(y + 1, 2, 12), election(y + 1)].filter((x) => x > d);
-        return cands[0];
-      };
+
+      // Collects all Floater and Holiday credit events earned between START and anchor
+      // whose expiration date is still strictly after anchor.
+      function priorCredits(anchor, sunday) {
+        const endY = +anchor.slice(0, 4),
+          flo = [],
+          hol = [];
+        for (let y = 2026; y <= endY; y++) {
+          const f1 = D(y, 2, 12),
+            e1 = D(y + 1, 2, 12);
+          if (f1 >= START && f1 <= anchor && e1 > anchor) flo.push({ d: f1, h: 8, exp: e1 });
+
+          const f2 = election(y),
+            e2 = election(y + 1);
+          if (f2 >= START && f2 <= anchor && e2 > anchor) flo.push({ d: f2, h: 8, exp: e2 });
+
+          [
+            [1, 1],
+            [6, 19],
+            [7, 4],
+            [11, 11],
+            [12, 25],
+          ].forEach(([m, day]) => {
+            const ds = D(y, m, day),
+              ex = D(y + 1, m, day),
+              w = dow(ds);
+            if (ds >= START && ds <= anchor && ex > anchor && (w === 6 || (sunday && w === 0))) {
+              hol.push({ d: ds, h: 8, exp: ex });
+            }
+          });
+        }
+        // Sort newest-earned first so remaining hours are assigned to the latest expiry
+        flo.sort((a, b) => (a.d > b.d ? -1 : 1));
+        hol.sort((a, b) => (a.d > b.d ? -1 : 1));
+        return { flo, hol };
+      }
+
+      function seedFromHistory(cr, cat, hrs, credits, fallbackExp) {
+        let rem = hrs;
+        for (const c of credits) {
+          if (rem <= 0) break;
+          const take = Math.min(rem, c.h);
+          cr(cat, take, c.exp);
+          rem -= take;
+        }
+        if (rem > 0) cr(cat, rem, fallbackExp);
+      }
 
       function chkRender() {
         const c = S.chk || {},
@@ -622,11 +668,12 @@
             p0 = parseFloat(b.pers) || 0,
             h0 = parseFloat(b.hol) || 0,
             f0 = parseFloat(b.flo) || 0;
+          const hist = priorCredits(anchor, !!S.sunday);
           if (v0) cr("vac", v0);
           if (s0) cr("sick", s0);
           if (p0) cr("pers", p0, nextAnniv(anchor));
-          if (h0) cr("hol", h0, add(anchor, 365));
-          if (f0) cr("flo", f0, nextFloExp(anchor));
+          if (h0) seedFromHistory(cr, "hol", h0, hist.hol, add(anchor, 365));
+          if (f0) seedFromHistory(cr, "flo", f0, hist.flo, add(anchor, 365));
         } else {
           cr("pers", 40, D(2027, 6, 4));
         }
